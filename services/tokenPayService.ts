@@ -1,6 +1,7 @@
 // 前端 TokenPay 客户端：充值会话、支付状态、余额，以及「余额不足 → 充值 → 重试原请求」的协调。
-// 所有 TokenDance 请求都由 /api/tokenpay 在服务端携带 API Key 发出，密钥不进入浏览器。
+// 所有 TokenDance 请求都由 /api/tokenpay 在服务端发出，密钥不进入浏览器。
 // Docs: https://tokendance.space/docs/agent-payment.md
+import { getIdToken } from '../firebase/config';
 
 const TOKENPAY_URL = '/api/tokenpay';
 export const TOPUP_REQUIRED_EVENT = 'tokenpay:topup-required';
@@ -38,10 +39,11 @@ async function parseResponse<T>(response: Response): Promise<T> {
 
 /** 创建充值会话。调用方必须先让用户确认金额。 */
 export async function createTopUpSession(amount: number): Promise<PaymentSession> {
+  const idToken = await getIdToken();
   const response = await fetch(TOKENPAY_URL, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ amount }),
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+    body: JSON.stringify({ amount, idToken }),
   });
   const data = await parseResponse<{ session: PaymentSession }>(response);
   if (!data.session?.status_url) throw new Error('充值会话缺少 status_url');
@@ -50,12 +52,16 @@ export async function createTopUpSession(amount: number): Promise<PaymentSession
 
 /** 按创建响应返回的完整 status_url 查询支付结果。 */
 export async function getTopUpStatus(statusUrl: string): Promise<PaymentStatus> {
+  const idToken = await getIdToken();
   const url = `${TOKENPAY_URL}?status_url=${encodeURIComponent(statusUrl)}`;
-  return parseResponse<PaymentStatus>(await fetch(url));
+  return parseResponse<PaymentStatus>(await fetch(url, { headers: { Authorization: `Bearer ${idToken}` } }));
 }
 
 export async function getBalance(): Promise<BalanceInfo> {
-  return parseResponse<BalanceInfo>(await fetch(`${TOKENPAY_URL}?action=balance`));
+  const idToken = await getIdToken();
+  return parseResponse<BalanceInfo>(await fetch(`${TOKENPAY_URL}?action=balance`, {
+    headers: { Authorization: `Bearer ${idToken}` },
+  }));
 }
 
 // --- 充值协调：多个 AI 请求同时遇到余额不足时只弹出一次充值窗口 ---

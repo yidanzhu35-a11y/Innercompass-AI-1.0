@@ -3,6 +3,7 @@ import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import aiProxy from './api/ai-proxy';
 import tokenpay from './api/tokenpay';
+import tokendanceKey from './api/tokendance-key';
 
 // 让 `npm run dev` 直接复用 /api 下的 Vercel Edge 函数，
 // 无需安装 vercel CLI 即可在本地联调 TokenDance 与 TokenPay。
@@ -10,6 +11,7 @@ function localApiPlugin(): Plugin {
   const handlers: Record<string, (request: Request) => Promise<Response>> = {
     '/api/ai-proxy': aiProxy,
     '/api/tokenpay': tokenpay,
+    '/api/tokendance-key': tokendanceKey,
   };
 
   return {

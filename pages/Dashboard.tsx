@@ -3,15 +3,18 @@ import { APP_DATA } from '../data';
 import { Module, UserData, Message } from '../types';
 import { Button } from '../components/Button';
 import { openTopUp } from '../services/tokenPayService';
+import { startTokenDanceAuth } from '../services/tokenDanceAuth';
 
 interface DashboardProps {
   user: UserData;
+  tdAuthorized: boolean;
+  tdChecked: boolean;
   onSelectTopic: (moduleId: string, topicId: string) => void;
   onViewReport: () => void;
   onLogout: () => void;
 }
 
-export const Dashboard: React.FC<DashboardProps> = ({ user, onSelectTopic, onViewReport, onLogout }) => {
+export const Dashboard: React.FC<DashboardProps> = ({ user, tdAuthorized, tdChecked, onSelectTopic, onViewReport, onLogout }) => {
   // Calculate progress stats
   const totalTopics = APP_DATA.reduce((acc, mod) => acc + mod.topics.length, 0);
   const completedTopics = Object.values(user.progress).filter(p => p.isCompleted).length;
@@ -90,6 +93,18 @@ export const Dashboard: React.FC<DashboardProps> = ({ user, onSelectTopic, onVie
             <p className="text-sm text-slate-500">你好，{user.username}</p>
           </div>
           <div className="flex gap-2">
+            {!tdChecked ? (
+              <Button variant="outline" size="sm" disabled>检查授权中…</Button>
+            ) : tdAuthorized ? (
+              <span className="inline-flex items-center gap-1.5 rounded-lg bg-green-50 border border-green-100 px-3 py-1.5 text-sm text-green-700">
+                <span className="w-2 h-2 rounded-full bg-green-500"></span>
+                已连接 TokenDance
+              </span>
+            ) : (
+              <Button variant="outline" size="sm" onClick={() => startTokenDanceAuth({ keyName: 'InnerCompass 授权' })}>
+                连接 TokenDance 账号
+              </Button>
+            )}
             <Button variant="outline" size="sm" onClick={openTopUp}>额度充值</Button>
             <Button variant="outline" size="sm" onClick={onLogout}>退出</Button>
             {completedTopics > 0 && (
@@ -124,6 +139,12 @@ export const Dashboard: React.FC<DashboardProps> = ({ user, onSelectTopic, onVie
           <p className="mt-2 text-sm text-slate-500">
             完成 {completedTopics} / {totalTopics} 个议题
           </p>
+          {!tdAuthorized && tdChecked && (
+            <div className="mt-4 rounded-lg bg-amber-50 border border-amber-100 px-4 py-3 text-sm text-amber-700">
+              还未连接 TokenDance 账号，AI 对话暂不可用。请点击右上角「连接 TokenDance 账号」完成授权，
+              后续 AI 调用将使用你自己的 TokenDance 余额。
+            </div>
+          )}
         </div>
 
         {/* Modules Grid */}

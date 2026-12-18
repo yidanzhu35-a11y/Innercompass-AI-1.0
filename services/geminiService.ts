@@ -1,6 +1,7 @@
 import { Message, Topic } from "../types";
 import { mockGenerateCoachResponse, mockGenerateTopicSummary } from "./mockService";
 import { waitForTopUp } from "./tokenPayService";
+import { auth } from "../firebase/config";
 
 // 服务端代理：/api/ai-proxy → TokenDance；/api/tokenpay → 充值会话与状态查询
 const API_PROXY_URL = '/api/ai-proxy';
@@ -20,10 +21,12 @@ const ACTIONABLE_CODES = new Set([
   'rate_limited',
   'invalid_request',
   'method_not_allowed',
+  'not_authorized',
+  'unauthorized',
 ]);
 
 class ProxyError extends Error {
-  constructor(message: string, readonly code?: string) {
+  constructor(message: string, readonly code?: string, readonly needsReauth?: boolean) {
     super(message);
     this.name = 'ProxyError';
   }
@@ -36,16 +39,27 @@ const actionableMessage = (error: unknown): string | null => {
   return null;
 };
 
+/** 读取当前登录用户的 Firebase ID Token，随请求发给服务端识别身份。 */
+async function getIdToken(): Promise<string> {
+  const current = auth.currentUser;
+  if (!current) throw new ProxyError('尚未登录，请先登录。', 'unauthorized');
+  return current.getIdToken();
+}
+
 /**
  * 调用服务端 AI 代理。
  * 遇到 TokenDance-Recovery-Action: top_up_balance 时打开 TokenPay 充值弹窗，
  * 支付到账（status=paid）后自动重试原请求一次。
  */
 const callProxy = async (prompt: string, canRetry = true): Promise<string> => {
+  const idToken = await getIdToken();
   const response = await fetch(API_PROXY_URL, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt }),
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({ prompt, idToken }),
   });
 
   const data = await response.json().catch(() => ({}));
@@ -55,6 +69,10 @@ const callProxy = async (prompt: string, canRetry = true): Promise<string> => {
     const paid = await waitForTopUp();
     if (!paid) throw new ProxyError('已取消充值，账户额度不足，请充值后再试。', 'insufficient_balance');
     return callProxy(prompt, false);
+  }
+
+  if (data.needsReauth || data.code === 'not_authorized' || data.code === 'key_invalid') {
+    throw new ProxyError(data.error || '需要重新连接 TokenDance 账号。', data.code, true);
   }
 
   if (!response.ok || data.error) {

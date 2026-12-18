@@ -3,9 +3,12 @@ import { UserData, TopicState, AppView, Message } from './types';
 import { Dashboard } from './pages/Dashboard';
 import { ChatRoom } from './pages/ChatRoom';
 import { Report } from './pages/Report';
+import { TokenDanceCallback } from './pages/TokenDanceCallback';
 import { Button } from './components/Button';
 import { APP_DATA } from './data';
-import { getCurrentUser, getUserData, updateUserData } from './services/authService';
+import { getCurrentUser, getUserData, updateUserData, logout } from './services/authService';
+import { auth as firebaseAuth } from './firebase/config';
+import { fetchAuthStatus } from './services/tokenDanceAuth';
 import { Login } from './pages/Login';
 import { Register } from './pages/Register';
 
@@ -15,10 +18,28 @@ const App: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [authError, setAuthError] = useState<string | null>(null);
-  
+  const [tdAuthorized, setTdAuthorized] = useState<boolean>(false);
+  const [tdChecked, setTdChecked] = useState<boolean>(false);
+
   // Selection State
   const [activeModuleId, setActiveModuleId] = useState<string | null>(null);
   const [activeTopicId, setActiveTopicId] = useState<string | null>(null);
+
+  // OAuth 回调路径：/tokendance/callback
+  const isCallbackRoute = window.location.pathname === '/tokendance/callback';
+
+  // 检查 TokenDance 授权状态（仅在已登录时查询）
+  const refreshTdAuth = async (uid?: string) => {
+    if (!uid && !firebaseAuth.currentUser) return;
+    try {
+      const status = await fetchAuthStatus();
+      setTdAuthorized(status.authorized);
+    } catch {
+      setTdAuthorized(false);
+    } finally {
+      setTdChecked(true);
+    }
+  };
 
   // Check authentication status on mount
   useEffect(() => {
@@ -30,6 +51,7 @@ const App: React.FC = () => {
           const userData = await getUserData(currentUser.uid);
           setUser(userData);
           setView(AppView.DASHBOARD);
+          await refreshTdAuth(currentUser.uid);
         } else {
           setView(AppView.LOGIN);
         }
@@ -42,6 +64,7 @@ const App: React.FC = () => {
     };
 
     checkAuthStatus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleLoginSuccess = async () => {
@@ -53,6 +76,7 @@ const App: React.FC = () => {
         const userData = await getUserData(currentUser.uid);
         setUser(userData);
         setView(AppView.DASHBOARD);
+        await refreshTdAuth(currentUser.uid);
       } else {
         setAuthError('无法获取用户信息，请重试');
       }
@@ -73,6 +97,7 @@ const App: React.FC = () => {
         const userData = await getUserData(currentUser.uid);
         setUser(userData);
         setView(AppView.DASHBOARD);
+        await refreshTdAuth(currentUser.uid);
       } else {
         setAuthError('无法获取新注册的用户信息，请重试');
       }
@@ -87,10 +112,11 @@ const App: React.FC = () => {
   const handleLogout = async () => {
     try {
       setIsLoading(true);
-      // Note: We're not actually logging out here
-      // This would require the logout function from authService
-      // For now, we'll just clear local state
+      await logout();
+      // 清除前端状态；服务端保存的用户 Key 与当前账号绑定，不在此处删除。
       setUser(null);
+      setTdAuthorized(false);
+      setTdChecked(false);
       setView(AppView.LOGIN);
     } catch (error) {
       console.error('Error logging out:', error);
@@ -135,6 +161,11 @@ const App: React.FC = () => {
 
   // --- Render Logic ---
 
+  // TokenDance OAuth 回调页（优先于其他视图）
+  if (isCallbackRoute) {
+    return <TokenDanceCallback onDone={() => { window.history.replaceState(null, '/', '/'); refreshTdAuth(); setView(AppView.DASHBOARD); }} />;
+  }
+
   if (view === AppView.LOGIN) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50">
@@ -177,9 +208,11 @@ const App: React.FC = () => {
 
   if (view === AppView.DASHBOARD && user) {
     return (
-      <Dashboard 
-        user={user} 
-        onSelectTopic={handleSelectTopic} 
+      <Dashboard
+        user={user}
+        tdAuthorized={tdAuthorized}
+        tdChecked={tdChecked}
+        onSelectTopic={handleSelectTopic}
         onViewReport={() => setView(AppView.REPORT)}
         onLogout={handleLogout}
       />

@@ -19,4 +19,11 @@ const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const db = getFirestore(app);
 
+// 当前登录用户的 ID Token（供服务端请求附带身份凭证）。
+export async function getIdToken(): Promise<string> {
+  const current = auth.currentUser;
+  if (!current) throw new Error('尚未登录，请先登录。');
+  return current.getIdToken();
+}
+
 export default app;

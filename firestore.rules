@@ -1,0 +1,20 @@
+// Firestore 安全规则
+// 原则：前端只直连 users 集合；tokendance_keys 集合只能由服务端（Admin SDK）读写，
+// 浏览器一律禁止，避免用户 Key 被前端规则绕过读取。
+
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 用户自己的资料：仅本人可读写
+    match /users/{uid} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+
+    // 保存 TokenDance 用户 Key（加密密文）：前端禁止直接访问，
+    // 所有读写都经过 /api/tokendance-key 服务端函数（Admin SDK，绕过规则）。
+    match /tokendance_keys/{uid} {
+      allow read, write: if false;
+    }
+  }
+}
