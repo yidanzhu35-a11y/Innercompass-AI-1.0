@@ -1,29 +1,86 @@
 import { Message, Topic } from "../types";
-import { mockGenerateCoachResponse } from "./mockService";
+import { mockGenerateCoachResponse, mockGenerateTopicSummary } from "./mockService";
+import { waitForTopUp } from "./tokenPayService";
 
-// API endpoint for AI proxy
+// 服务端代理：/api/ai-proxy → TokenDance；/api/tokenpay → 充值会话与状态查询
 const API_PROXY_URL = '/api/ai-proxy';
 
-// Check if we're in production environment
-const isProduction = process.env.NODE_ENV === 'production';
+// 本地无密钥时可用 VITE_USE_MOCK=true 走模拟数据；默认走真实网关
+const USE_MOCK = process.env.VITE_USE_MOCK === 'true';
+
+const FALLBACK_COACH = "AI 教练正在思考中，请稍后... 如果长时间无响应，请检查网络连接。";
+const FALLBACK_SUMMARY = "生成总结失败。";
+const FALLBACK_REPORT = "无法生成整体报告。";
+
+// 用户能自己处理的错误直接展示服务端提示，不要吞成「网络问题」。
+const ACTIONABLE_CODES = new Set([
+  'missing_api_key',
+  'key_invalid',
+  'key_quota',
+  'rate_limited',
+  'invalid_request',
+  'method_not_allowed',
+]);
+
+class ProxyError extends Error {
+  constructor(message: string, readonly code?: string) {
+    super(message);
+    this.name = 'ProxyError';
+  }
+}
+
+const actionableMessage = (error: unknown): string | null => {
+  if (error instanceof ProxyError && error.code && ACTIONABLE_CODES.has(error.code)) {
+    return error.message;
+  }
+  return null;
+};
+
+/**
+ * 调用服务端 AI 代理。
+ * 遇到 TokenDance-Recovery-Action: top_up_balance 时打开 TokenPay 充值弹窗，
+ * 支付到账（status=paid）后自动重试原请求一次。
+ */
+const callProxy = async (prompt: string, canRetry = true): Promise<string> => {
+  const response = await fetch(API_PROXY_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt }),
+  });
+
+  const data = await response.json().catch(() => ({}));
+
+  if (data.needsTopUp || data.recoveryAction === 'top_up_balance') {
+    if (!canRetry) throw new ProxyError(data.error || '账户额度不足。', 'insufficient_balance');
+    const paid = await waitForTopUp();
+    if (!paid) throw new ProxyError('已取消充值，账户额度不足，请充值后再试。', 'insufficient_balance');
+    return callProxy(prompt, false);
+  }
+
+  if (!response.ok || data.error) {
+    throw new ProxyError(
+      data.error || `API request failed with status ${response.status}`,
+      data.code
+    );
+  }
+  return data.content || '';
+};
 
 export const generateCoachResponse = async (
   topic: Topic,
   history: Message[],
   userContext: string
 ): Promise<string> => {
-  // Use mock service in development to avoid API key issues
-  if (!isProduction) {
+  if (USE_MOCK) {
     try {
       return await mockGenerateCoachResponse();
     } catch (error) {
       console.error("Mock service error:", error);
-      return "AI 教练正在思考中，请稍后... 如果长时间无响应，请检查网络连接。";
+      return FALLBACK_COACH;
     }
   }
 
   try {
-    // Convert history to string format for context
     const conversationStr = history.map(m => `${m.role.toUpperCase()}: ${m.content}`).join('\n');
 
     const prompt = `
@@ -57,55 +114,29 @@ export const generateCoachResponse = async (
     Reply in Chinese (Simplified).
     `;
 
-    const response = await fetch(API_PROXY_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        prompt: prompt,
-        model: 'moonshot-v1-8k'
-      })
-    });
-
-    if (!response.ok) {
-      // Check if it's a network error that might be due to regional restrictions
-      if (response.status >= 500) {
-        throw new Error('API服务可能在您所在地区受限，请尝试使用其他网络环境访问。');
-      }
-      throw new Error(`API request failed with status ${response.status}`);
-    }
-
-    const data = await response.json();
-    
-    if (data.error) {
-      throw new Error(data.error);
-    }
-
-    return data.content || "抱歉，我暂时无法连接到思维网络，请稍后再试。";
-  } catch (error) {
+    const content = await callProxy(prompt);
+    return content || "抱歉，我暂时无法连接到思维网络，请稍后再试。";
+  } catch (error: any) {
     console.error("Error generating coach response:", error);
-    if (error.message.includes('网络')) {
-      return error.message;
-    }
-    return "AI 教练正在思考中，请稍后... 如果长时间无响应，请检查网络连接。";
+    const actionable = actionableMessage(error);
+    if (actionable) return actionable;
+    if (error?.message?.includes('取消充值')) return error.message;
+    if (error?.message?.includes('网络')) return error.message;
+    return FALLBACK_COACH;
   }
 };
-
-import { mockGenerateTopicSummary } from "./mockService";
 
 export const generateTopicSummary = async (
   topic: Topic,
   messages: Message[],
   userSummary: string
 ): Promise<string> => {
-  // Use mock service in development to avoid API key issues
-  if (!isProduction) {
+  if (USE_MOCK) {
     try {
       return await mockGenerateTopicSummary();
     } catch (error) {
       console.error("Mock service error:", error);
-      return "生成总结失败。";
+      return FALLBACK_SUMMARY;
     }
   }
 
@@ -134,86 +165,46 @@ export const generateTopicSummary = async (
     - Make it look like a professional, structured insight report.
     `;
 
-    const response = await fetch(API_PROXY_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        prompt: prompt,
-        model: 'moonshot-v1-8k'
-      })
-    });
-
-    if (!response.ok) {
-      throw new Error(`API request failed with status ${response.status}`);
-    }
-
-    const data = await response.json();
-    
-    if (data.error) {
-      throw new Error(data.error);
-    }
-
-    return data.content || "无法生成总结。";
+    const content = await callProxy(prompt);
+    return content || "无法生成总结。";
   } catch (error) {
     console.error("Error generating summary:", error);
-    return "生成总结失败。";
+    return actionableMessage(error) ?? FALLBACK_SUMMARY;
   }
 };
 
 export const generateHolisticReport = async (
   allData: Record<string, { userSummary: string, aiSummary: string, topicTitle: string, moduleTitle: string }>
 ): Promise<string> => {
-    try {
-        const dataStr = JSON.stringify(allData, null, 2);
+  try {
+    const dataStr = JSON.stringify(allData, null, 2);
 
-        const prompt = `
-        You are a master architect of human potential. The user has completed several self-discovery modules.
-        
-        Here is the data from their completed sessions (Values, Talents, Passions):
-        ${dataStr}
-        
-        TASK:
-        Generate a comprehensive "Self-Discovery Report" in Chinese.
-        
-        Structure:
-        1. **核心价值观 (Core Values)**: Synthesize their value drivers.
-        2. **天赋原力 (Native Superpowers)**: Identify their natural talents and flow states.
-        3. **热情罗盘 (Passion Compass)**: Summarize what gives them energy.
-        4. **整合建议 (Integration)**: How can they combine their Values, Talents, and Passions to live a more fulfilling life? Provide actionable advice.
-        
-        FORMATTING REQUIREMENTS:
-        - Use **Number Emojis (1️⃣, 2️⃣, 3️⃣)** for main sections or list items.
-        - Use **Bullet Points** for lists.
-        - Use **Bold** for emphasis.
-        - Ensure high readability with clear spacing.
-        `;
+    const prompt = `
+    You are a master architect of human potential. The user has completed several self-discovery modules.
+    
+    Here is the data from their completed sessions (Values, Talents, Passions):
+    ${dataStr}
+    
+    TASK:
+    Generate a comprehensive "Self-Discovery Report" in Chinese.
+    
+    Structure:
+    1. **核心价值观 (Core Values)**: Synthesize their value drivers.
+    2. **天赋原力 (Native Superpowers)**: Identify their natural talents and flow states.
+    3. **热情罗盘 (Passion Compass)**: Summarize what gives them energy.
+    4. **整合建议 (Integration)**: How can they combine their Values, Talents, and Passions to live a more fulfilling life? Provide actionable advice.
+    
+    FORMATTING REQUIREMENTS:
+    - Use **Number Emojis (1️⃣, 2️⃣, 3️⃣)** for main sections or list items.
+    - Use **Bullet Points** for lists.
+    - Use **Bold** for emphasis.
+    - Ensure high readability with clear spacing.
+    `;
 
-        const response = await fetch(API_PROXY_URL, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            prompt: prompt,
-            model: 'moonshot-v1-8k'
-          })
-        });
-
-        if (!response.ok) {
-          throw new Error(`API request failed with status ${response.status}`);
-        }
-
-        const data = await response.json();
-        
-        if (data.error) {
-          throw new Error(data.error);
-        }
-
-        return data.content || "报告生成中...";
-    } catch (error) {
-        console.error(error);
-        return "无法生成整体报告。";
-    }
-}
+    const content = await callProxy(prompt);
+    return content || "报告生成中...";
+  } catch (error) {
+    console.error(error);
+    return actionableMessage(error) ?? FALLBACK_REPORT;
+  }
+};

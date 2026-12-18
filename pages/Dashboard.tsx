@@ -2,6 +2,7 @@ import React from 'react';
 import { APP_DATA } from '../data';
 import { Module, UserData, Message } from '../types';
 import { Button } from '../components/Button';
+import { openTopUp } from '../services/tokenPayService';
 
 interface DashboardProps {
   user: UserData;
@@ -89,6 +90,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ user, onSelectTopic, onVie
             <p className="text-sm text-slate-500">你好，{user.username}</p>
           </div>
           <div className="flex gap-2">
+            <Button variant="outline" size="sm" onClick={openTopUp}>额度充值</Button>
             <Button variant="outline" size="sm" onClick={onLogout}>退出</Button>
             {completedTopics > 0 && (
               <>

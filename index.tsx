@@ -1,6 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import { TopUpModal } from './components/TopUpModal';
 
 const rootElement = document.getElementById('root');
 if (!rootElement) {
@@ -11,5 +12,6 @@ const root = ReactDOM.createRoot(rootElement);
 root.render(
   <React.StrictMode>
     <App />
+    <TopUpModal />
   </React.StrictMode>
 );
